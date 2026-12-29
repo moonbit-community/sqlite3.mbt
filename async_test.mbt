@@ -556,7 +556,7 @@ async test "concurrent async jobs preserve diagnostics and write counts" {
         @sqlite3.SqliteError(
           code=Constraint,
           extended=Some(ConstraintUnique),
-          msg~
+          msg~,
         ) => {
           assert_true(msg.contains("entries.value"))
           saw_constraint.val = true
