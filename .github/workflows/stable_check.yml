@@ -55,4 +55,4 @@ jobs:
 
       - name: native completion sanitizer regression
         if: runner.os != 'Windows'
-        run: python scripts/test-native-completion.py
+        run: moon run --target native scripts/test-native-completion.mbtx

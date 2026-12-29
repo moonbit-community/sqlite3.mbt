@@ -1,0 +1,90 @@
+----
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+  "moonbitlang/core/path",
+}
+----
+
+///|
+/// Check the native completion protocol on POSIX, with ASan and UBSan.
+async fn find_repo_root() -> @path.Path {
+  for dir = @path.Path(@fs.realpath(".")) {
+    if @fs.exists((dir / "tests" / "job_completion.c").0) &&
+      @fs.exists((dir / "internal" / "ffi" / "job.c").0) {
+      return dir
+    }
+    let parent = dir.dirname()
+    if parent == dir {
+      fail("could not locate sqlite3 repository root")
+    }
+    continue parent
+  }
+}
+
+///|
+async fn find_moon_root() -> @path.Path {
+  guard @env.get_env_var("PATH") is Some(path_env) else {
+    fail("PATH is not set; cannot locate `moon`")
+  }
+  let sep = @path.delimiter.to_string()
+  for entry in path_env.split(sep) {
+    let dir = if entry.is_empty() {
+      @path.Path(".")
+    } else {
+      @path.Path(entry.to_owned())
+    }
+    let candidate = (dir / "moon").0
+    if @fs.exists(candidate) &&
+      @fs.kind(candidate) is Regular &&
+      @fs.can_execute(candidate) {
+      return @path.Path(@fs.realpath(candidate)).dirname().dirname()
+    }
+  }
+  fail("could not locate `moon` on PATH")
+}
+
+///|
+fn main {
+  let root = find_repo_root()
+  let moon_root = find_moon_root()
+  let ffi = root / "internal" / "ffi"
+  let cc = match @env.get_env_var("CC") {
+    Some(cc) if !cc.is_empty() => cc
+    _ => "cc"
+  }
+  @async.with_task_group <| group => {
+    let directory = @fs.tmpdir(prefix="sqlite3-completion-")
+    group.add_defer(() => {
+      @fs.remove(directory, recursive=true, allow_missing=true)
+    })
+    let executable = (@path.Path(directory) / "test").0
+    @process.run(
+      cc,
+      [
+        "-g",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "-pthread",
+        "-I",
+        (moon_root / "include").0,
+        "-I",
+        ffi.0,
+        (root / "tests" / "job_completion.c").0,
+        (ffi / "job.c").0,
+        (ffi / "executor.c").0,
+        (ffi / "sqlite3.c").0,
+        "-lm",
+        "-ldl",
+        "-o",
+        executable,
+      ],
+      accepted_exit_code=code => code == 0,
+    )
+    |> ignore
+    @process.run(executable, [], accepted_exit_code=code => code == 0) |> ignore
+  }
+  println("Native completion: 1000 immediate releases passed (ASan/UBSan).")
+}
