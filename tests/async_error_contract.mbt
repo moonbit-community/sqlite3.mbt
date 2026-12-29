@@ -1,4 +1,4 @@
-// Used by scripts/test-wasm-errors.py with injected FFI failures. The public
+// Used by scripts/test-wasm-errors.mbtx with injected FFI failures. The public
 // operations and the runtime still execute their real lifecycle and cleanup.
 // Keep cases sequential: the injected fault state belongs to the Wasm instance.
 

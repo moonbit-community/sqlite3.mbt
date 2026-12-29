@@ -195,7 +195,7 @@ test "statement aliases share row and finalization state" {
     is @sqlite3.SqliteError(
       code=Misuse,
       extended=None,
-      msg="sqlite3: statement has no current row"
+      msg="sqlite3: statement has no current row",
     ),
   )
   assert_true(stmt.step())
@@ -208,7 +208,7 @@ test "statement aliases share row and finalization state" {
     is @sqlite3.SqliteError(
       code=Misuse,
       extended=None,
-      msg="sqlite3: statement is finalized"
+      msg="sqlite3: statement is finalized",
     ),
   )
   stmt_copy.finalize()

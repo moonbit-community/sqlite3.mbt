@@ -66,7 +66,7 @@ worker. The owning job stays alive until disposal completes.
 Workers release-publish their results and close the sole completion writer;
 the waiter acquires the publication after EOF. There is no notification byte
 write and no worker-owned Windows `OVERLAPPED` that could escape onto the
-runtime's IOCP. `python scripts/test-native-completion.py` checks publication
+runtime's IOCP. `moon run --target native scripts/test-native-completion.mbtx` checks publication
 and immediate release under ASan/UBSan on POSIX.
 
 Connections are opened with `SQLITE_OPEN_FULLMUTEX`. Synchronous calls bypass
@@ -111,7 +111,7 @@ on the same worker and pipe while the original result is still unclaimed. The
 published `moonbitlang/async` 0.22.7 dependency needs no patch or additional
 guest event loop.
 
-`scripts/test-wasm-errors.py` tests the public error contract by injecting pipe
+`scripts/test-wasm-errors.mbtx` tests the public error contract by injecting pipe
 creation and completed-job status failures into a temporary copy of the Wasm
 adapter. The dependency and runtime are unchanged. It checks error translation
 and resource reuse for open, prepare, step, and disposal of rejected or cancelled

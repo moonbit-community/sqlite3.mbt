@@ -17,7 +17,7 @@ test "reset preserves or clears bindings" {
     is @sqlite3.SqliteError(
       code=Misuse,
       extended=None,
-      msg="sqlite3: statement has no current row"
+      msg="sqlite3: statement has no current row",
     ),
   )
   assert_true(stmt.step())
@@ -65,7 +65,7 @@ test "reset can clear bindings while abandoning an active row" {
     is @sqlite3.SqliteError(
       code=Misuse,
       extended=None,
-      msg="sqlite3: statement has no current row"
+      msg="sqlite3: statement has no current row",
     ),
   )
   assert_true(stmt.step())

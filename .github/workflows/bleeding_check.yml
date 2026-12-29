@@ -61,4 +61,4 @@ jobs:
         run: moon test --target wasm
 
       - name: Wasm I/O error contract
-        run: python scripts/test-wasm-errors.py
+        run: moon run --target wasm scripts/test-wasm-errors.mbtx

@@ -1,0 +1,148 @@
+----
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/path",
+}
+----
+
+///|
+/// Inject notification and host-job failures at the Wasm FFI boundary.
+let ignored_entries : ReadOnlyArray[String] = [
+  ".git", ".mooncakes", "_build", ".moonrun", ".agents", ".codex",
+]
+
+///|
+async fn find_repo_root() -> @path.Path {
+  for dir = @path.Path(@fs.realpath(".")) {
+    if @fs.exists((dir / "internal" / "ffi" / "ffi_async_wasm.mbt").0) &&
+      @fs.exists((dir / "tests" / "async_error_contract.mbt").0) {
+      return dir
+    }
+    let parent = dir.dirname()
+    if parent == dir {
+      fail("could not locate sqlite3 repository root")
+    }
+    continue parent
+  }
+}
+
+///|
+async fn copy_file(src : StringView, dst : StringView) -> Unit {
+  let content = @fs.read_binary(src)
+  @fs.write_binary(dst, content, create_mode=CreateOrTruncate)
+}
+
+///|
+async fn copy_tree(
+  src : @path.Path,
+  dst : @path.Path,
+  ignore_names~ : ReadOnlyArray[String] = [],
+) -> Unit {
+  @fs.mkdir(dst.0, recursive=true, allow_existing=true)
+  for entry in @fs.readdir(src.0, include_hidden=true) {
+    if ignore_names.contains(entry) {
+      continue
+    }
+    let src_path = src / entry
+    let dst_path = dst / entry
+    match @fs.kind(src_path.0, follow_symlink=false) {
+      Directory => copy_tree(src_path, dst_path, ignore_names~)
+      SymLink => {
+        let target = @fs.realpath(src_path.0)
+        @fs.symlink(target~, dst_path.0) catch {
+          _ => if @fs.kind(target) is Regular { copy_file(target, dst_path.0) }
+        }
+      }
+      Regular => copy_file(src_path.0, dst_path.0)
+      _ => ()
+    }
+  }
+}
+
+///|
+fn replace_once(
+  source : String,
+  target : String,
+  replacement : String,
+) -> String raise {
+  guard source.find(target) is Some(first) &&
+    source.rev_find(target) is Some(last) &&
+    first == last else {
+    fail("expected exactly one occurrence of `\{target}` in Wasm FFI adapter")
+  }
+  source.replace(old=target, new=replacement)
+}
+
+///|
+fn main {
+  let root = find_repo_root()
+  @async.with_task_group <| group => {
+    let directory = @fs.tmpdir(prefix="sqlite3-wasm-errors-")
+    group.add_defer(() => {
+      @fs.remove(directory, recursive=true, allow_missing=true)
+    })
+    let project = @path.Path(directory) / "sqlite3"
+    copy_tree(root, project, ignore_names=ignored_entries)
+    let mooncakes = root / ".mooncakes"
+    if @fs.exists(mooncakes.0) {
+      copy_tree(mooncakes, project / ".mooncakes")
+    }
+    let adapter = (project / "internal" / "ffi" / "ffi_async_wasm.mbt").0
+    let mut source = @fs.read_text(adapter)
+    let pipe = "let (reader, writer) = @pipe.pipe()"
+    let status =
+      #|fn sqlite3_job_get_err_import(job : UInt64) -> Int32 = "moonbitlang/async" "thread_pool/job_get_err"
+    let pipe_replacement =
+      #|let (reader, writer) = if sqlite3_test_failure.val < 0 {
+      #|      sqlite3_test_failure.val = 0
+      #|      raise @os_error.OSError(5, context="injected pipe creation failure")
+      #|    } else {
+      #|      @pipe.pipe()
+      #|    }
+    let status_replacement =
+      #|fn sqlite3_real_job_get_err_import(job : UInt64) -> Int32 = "moonbitlang/async" "thread_pool/job_get_err"
+      #|
+      #|///|
+      #|let sqlite3_test_failure : Ref[Int] = Ref(0)
+      #|
+      #|///|
+      #|pub fn sqlite3_test_fail_after(jobs : Int) -> Unit {
+      #|  sqlite3_test_failure.val = jobs
+      #|}
+      #|
+      #|///|
+      #|fn sqlite3_job_get_err_import(job : UInt64) -> Int32 {
+      #|  // Complete the real job and restore its result before injecting an error.
+      #|  let error = sqlite3_real_job_get_err_import(job)
+      #|  if sqlite3_test_failure.val > 0 {
+      #|    sqlite3_test_failure.val -= 1
+      #|    if sqlite3_test_failure.val == 0 {
+      #|      return 5
+      #|    }
+      #|  }
+      #|  error
+      #|}
+    source = replace_once(source, pipe, pipe_replacement)
+    source = replace_once(source, status, status_replacement)
+    @fs.write_text(adapter, source, create_mode=CreateOrTruncate)
+    copy_file(
+      (root / "tests" / "async_error_contract.mbt").0,
+      (project / "async_error_contract_test.mbt").0,
+    )
+    @async.with_timeout(120_000, () => {
+      @process.run(
+        "moon",
+        ["test", "async_error_contract_test.mbt", "--target", "wasm"],
+        cwd=project.0,
+        extra_env={ "MOONBIT_ASYNC_CHECK_FD_LEAK": "1" },
+        accepted_exit_code=code => code == 0,
+      )
+      |> ignore
+    })
+  }
+  println(
+    "Wasm error contract: construction, completion, and disposal failures passed.",
+  )
+}
